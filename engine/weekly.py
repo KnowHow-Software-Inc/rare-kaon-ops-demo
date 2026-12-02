@@ -50,6 +50,7 @@ from engine.model import (
 from engine.render.pdf import render_weekly_pdfs
 from engine.workspace import (
     connect_db,
+    filter_board_attachable,
     get_pending_changes,
     next_draft_number,
     pending_rows_to_dataclasses,
@@ -511,11 +512,37 @@ def build_weekly_model(
 
     # 9. Canonical KPIs (exact `WEEKLY_KPI_KEYS` order)
     min_wk_obj = forecast_weeks[min_cash_week - 1]
-    week1_note = (
-        f"Revised +$25,000.00 after {revisions[0]['invoice_ref']} deferral to Week {revisions[0]['new_week']}."
-        if revisions
-        else f"Baseline Week 1 projection (ending {forecast_weeks[0]['week_ending']})."
-    )
+    if deferrals_by_invoice:
+        ap_by_ref = {r["invoice_ref"]: r for r in ap_rows}
+        w1_delta_cents = 0
+        for inv_ref, eff_def in deferrals_by_invoice.items():
+            ap_row = ap_by_ref.get(inv_ref)
+            if ap_row is None:
+                continue
+            amt_c = int(ap_row["amount_cents"])
+            old_w = int(ap_row["forecast_week"])
+            new_w = int(eff_def["new_week"])
+            if old_w == 1 and new_w != 1:
+                w1_delta_cents += amt_c
+            elif new_w == 1 and old_w != 1:
+                w1_delta_cents -= amt_c
+        w1_impact_str = cents_to_currency(w1_delta_cents, signed=(w1_delta_cents != 0))
+        if len(deferrals_by_invoice) == 1:
+            inv_ref0, eff_def0 = next(iter(deferrals_by_invoice.items()))
+            ap_row0 = ap_by_ref.get(inv_ref0)
+            old_w0 = int(ap_row0["forecast_week"]) if ap_row0 is not None else 1
+            week1_note = (
+                f"Revised ({w1_impact_str} W1 impact) after {inv_ref0} deferral "
+                f"from Week {old_w0} to Week {eff_def0['new_week']}."
+            )
+        else:
+            refs_joined = ", ".join(deferrals_by_invoice.keys())
+            week1_note = (
+                f"Revised ({w1_impact_str} W1 impact) across {len(deferrals_by_invoice)} confirmed deferrals "
+                f"({refs_joined})."
+            )
+    else:
+        week1_note = f"Baseline Week 1 projection (ending {forecast_weeks[0]['week_ending']})."
     kpis = [
         KpiField(
             key="opening_cash",
@@ -839,5 +866,6 @@ def prepare_weekly(
             "report_model": str(workspace_dir / model_rel),
         },
         "attachable_files": attachable_files,
+        "board_attachable_files": filter_board_attachable(attachable_files),
         "cited_non_attachable_sources": cited_non_attachable,
     }

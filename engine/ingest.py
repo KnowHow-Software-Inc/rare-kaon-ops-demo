@@ -22,6 +22,7 @@ from openpyxl import load_workbook
 
 from engine.config import (
     EngineError,
+    cents_to_currency,
     cents_to_float,
     load_config,
     to_cents,
@@ -691,6 +692,22 @@ def ingest_file(
                 f"Invoice {amend['invoice_ref']!r} not found in unpaid scheduled AP payments.",
                 "Verify the invoice reference against `sources/ap-scheduled-payments-*.csv`.",
                 details={"invoice_ref": amend["invoice_ref"]},
+            )
+        amend_amount_cents = to_cents(amend["amount"])
+        scheduled_amount_cents = int(matching[0]["amount_cents"])
+        if amend_amount_cents != scheduled_amount_cents:
+            raise EngineError(
+                "AMENDMENT_AMOUNT_MISMATCH",
+                (
+                    f"Amendment amount ({cents_to_currency(amend_amount_cents)}) for invoice {amend['invoice_ref']!r} "
+                    f"does not match scheduled AP amount ({cents_to_currency(scheduled_amount_cents)})."
+                ),
+                "Correct the amendment YAML amount to match `sources/ap-scheduled-payments-*.csv` before ingesting.",
+                details={
+                    "invoice_ref": amend["invoice_ref"],
+                    "amendment_amount": cents_to_float(amend_amount_cents),
+                    "scheduled_amount": cents_to_float(scheduled_amount_cents),
+                },
             )
 
         incoming_dst = workspace_dir / "incoming" / resolved.name

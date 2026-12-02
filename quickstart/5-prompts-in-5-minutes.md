@@ -1,6 +1,6 @@
 # 5 Prompts in 5 Minutes — Buyer Quickstart
 
-Evaluate Rare Kaon's **Portfolio Finance & Ops Co-Pilot** against a bundled synthetic company: **Heartland Mechanical Services, LLC** (a PE-backed commercial HVAC platform, ~$42M revenue, three branches: Dallas `DAL-01`, Austin `AUS-02`, and newly acquired Tulsa `TUL-03`).
+Evaluate Rare Kaon's **Portfolio Finance & Ops Co-Pilot** against a bundled synthetic company: **Heartland Mechanical Services, LLC** (a PE-backed commercial HVAC platform, ~$42M revenue, three branches: Dallas `DAL-01`, Austin `AUS-02`, and newly acquired Tulsa `TUL-03`, pinned to the fixed sample week ended **November 20, 2026** ahead of Tulsa's **December 1, 2026** ERP cutover).
 
 No setup script or separate data download is needed. On your first prompt, the plugin automatically copies the read-only synthetic dataset into a local `heartland-demo/` workspace.
 
@@ -11,12 +11,12 @@ No setup script or separate data download is needed. On your first prompt, the p
 Paste this into any agent with shell access (zero `pip install` or manual unzipping):
 
 ```text
-Install and run the Rare Kaon Ops Demo (v0.1.3): download and extract https://github.com/KnowHow-Software-Inc/rare-kaon-ops-demo/releases/download/v0.1.3/rare-kaon-ops-demo-v0.1.3.zip into ./rare-kaon-ops-demo-plugin (all pure-Python dependencies are already bundled in vendor/; stay in the session root folder rather than cd'ing into the plugin folder), read ./rare-kaon-ops-demo-plugin/skills/ops-copilot/SKILL.md, and immediately run Flow 1: check if Heartland Mechanical is ready to run this week's finance pack, show what systems feed it and what is still open, and deliver heartland-demo/Reports.html and heartland-demo/Setup.html.
+Install and run the Rare Kaon Ops Demo (v0.1.4): download and extract https://github.com/KnowHow-Software-Inc/rare-kaon-ops-demo/releases/download/v0.1.4/rare-kaon-ops-demo-v0.1.4.zip into ./rare-kaon-ops-demo-plugin (all pure-Python dependencies are already bundled in vendor/; stay in the session root folder rather than cd'ing into the plugin folder), read ./rare-kaon-ops-demo-plugin/skills/ops-copilot/SKILL.md, and immediately run Flow 1: check if Heartland Mechanical is ready to run this week's finance pack, show what systems feed it and what is still open, and deliver heartland-demo/Reports.html and heartland-demo/Setup.html.
 ```
 
 ## 60-Second Upload (Claude Desktop — Cowork, Recommended for Non-Technical Evaluators)
 
-1. Download **`rare-kaon-ops-demo-v0.1.3.zip`** from https://github.com/KnowHow-Software-Inc/rare-kaon-ops-demo/releases/latest.
+1. Download **`rare-kaon-ops-demo-v0.1.4.zip`** from https://github.com/KnowHow-Software-Inc/rare-kaon-ops-demo/releases/latest.
 2. Open **Claude Desktop** → **Customize** → **Plugins** → **Upload plugin**, and select the ZIP (or drag-and-drop it into a Cowork chat).
 3. Open a new **Cowork** session (Python 3 is preinstalled inside Cowork). Selecting a local folder is optional—choose a folder if you want to inspect the raw CSV, XLSX, YAML, PDF, and HTML files directly in Finder or Explorer.
 4. Paste **Prompt 1** below.
@@ -65,7 +65,7 @@ Confirmed—apply the supplier payment amendment in the incoming folder and rege
 Prepare this period's payroll journal for ERP posting, and draft the board email with all supporting files attached.
 ```
 
-**What to look for:** Payroll reconciles to **$0.00 variance** across every wage, tax, and benefit row—and still **blocks** approval and ERP posting (`PAY-MAP-001`) because bolt-on branch technician Marcus Delgado (`EMP-1048`, `TUL-INSTALL-NEW`) has no approved ERP department mapping and `mapping_approval_ref` is unset. The restricted payroll register (`payroll-voucher-2026-11-15.csv`) is cited by filename and date only and excluded from attachments. The board email is drafted in text, never sent.
+**What to look for:** The biweekly Field & Branch payroll batch reconciles to **$0.00 variance** across every wage, tax, and benefit row—and still **blocks** approval and ERP posting (`PAY-MAP-001`) because bolt-on branch technician Marcus Delgado (`EMP-1048`, `TUL-INSTALL-NEW`) has no approved ERP department mapping and `mapping_approval_ref` is unset. `payroll-review.xlsx` stays internal controller review only; the restricted payroll register (`payroll-voucher-2026-11-15.csv`) is cited by filename and date only and excluded from attachments; and the drafted board email lists only `board`-sensitivity PDFs and is never sent automatically.
 
 ---
 

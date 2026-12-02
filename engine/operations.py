@@ -33,6 +33,7 @@ from engine.weekly import build_weekly_model
 from engine.workspace import (
     clone_db_to_memory,
     connect_db,
+    filter_board_attachable,
     get_pending_changes,
     load_latest_model,
     next_edition_number,
@@ -78,6 +79,7 @@ def _parse_override_payload(raw_override: str) -> list[dict[str, Any]]:
         )
 
     normalized: list[dict[str, Any]] = []
+    seen_refs: set[str] = set()
     for item in items:
         inv_ref = str(item.get("invoice_ref") or "").strip()
         if not inv_ref:
@@ -86,6 +88,13 @@ def _parse_override_payload(raw_override: str) -> list[dict[str, Any]]:
                 "Each payment deferral override must include a non-empty `invoice_ref`.",
                 'Provide an exact invoice reference such as `"LSS-2026-4189"`.',
             )
+        if inv_ref in seen_refs:
+            raise EngineError(
+                "INVALID_OVERRIDE_SCHEMA",
+                f"Duplicate override for invoice {inv_ref!r} in a single `what-if` request.",
+                "Specify each `invoice_ref` at most once with its desired target `new_week`.",
+            )
+        seen_refs.add(inv_ref)
         if "new_week" not in item:
             raise EngineError(
                 "INVALID_OVERRIDE_SCHEMA",
@@ -542,6 +551,7 @@ def approve_run(
             "setup_html": str(setup_html),
         },
         "attachable_files": attachable_files,
+        "board_attachable_files": filter_board_attachable(attachable_files),
         "cited_non_attachable_sources": cited_non_attachable,
     }
 

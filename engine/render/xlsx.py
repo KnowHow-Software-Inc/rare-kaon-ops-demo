@@ -209,7 +209,7 @@ def _build_runs_tab(ws: Worksheet, model: ReportModel) -> None:
 
     row = _write_title_block(
         ws,
-        title=f"{meta.company_name} — Payroll Pre-Posting Review",
+        title=f"{meta.company_name} — Payroll Pre-Posting Review (Internal Controller Only)",
         subtitle=f"Period: {meta.period_label} ({meta.period})  |  Status: {ed_str}  |  Generated: {meta.created_at}",
         col_span=6,
     )
@@ -250,6 +250,8 @@ def _build_runs_tab(ws: Worksheet, model: ReportModel) -> None:
     var_usd = (Decimal(var_cents) / Decimal(100)) if isinstance(var_cents, int) else None
 
     summary_rows: list[tuple[str, Any, str, str | None]] = [
+        ("Payroll Provider / Batch", str(summary.get("batch_scope") or "Biweekly Field & Branch Batch"), "From payroll funding wire confirmation", None),
+        ("Distribution Policy", "INTERNAL CONTROLLER REVIEW ONLY", "Excluded from board_attachable_files & external emails", None),
         ("Pay Date", summary.get("pay_date", meta.period), "Payroll disbursement date", None),
         ("Pay Period", summary.get("pay_period", meta.period_label), "Voucher pay period", None),
         ("Employee Count", summary.get("employee_count"), "Employees in voucher", FMT_INT),
@@ -573,7 +575,8 @@ def _build_draft_journal_tab(ws: Worksheet, model: ReportModel) -> None:
         subtitle=(
             f"Period: {meta.period_label} ({meta.period})  |  "
             f"ERP Mode: {summary.get('erp_mode', 'sandbox')}  |  "
-            f"Mapping Approval Ref: {summary.get('mapping_approval_ref') or 'UNSET'}"
+            f"Mapping Approval Ref: {summary.get('mapping_approval_ref') or 'UNSET'}  |  "
+            f"Internal Controller Review Only"
         ),
         col_span=9,
     )

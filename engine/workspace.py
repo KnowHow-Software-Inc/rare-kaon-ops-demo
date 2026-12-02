@@ -816,3 +816,43 @@ def refresh_html_views(workspace_dir: Path) -> tuple[Path, Path]:
     reports_path = render_reports_html(models, cfg, workspace_dir)
     setup_path = render_setup_html(cfg, audit, workspace_dir)
     return reports_path, setup_path
+
+
+BOARD_ARTIFACT_KEYS = ("liquidity_pdf", "cash_flow_pdf")
+
+
+def filter_board_attachable(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return strictly generated executive PDFs (`kind == 'pdf_report'` and `sensitivity == 'board'`)."""
+    return [f for f in files if f.get("sensitivity") == "board" and f.get("kind") == "pdf_report"]
+
+
+def collect_board_attachable_files(
+    workspace_dir: Path,
+    models: list[ReportModel] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect the generated weekly board PDF deliverables from active workspace models."""
+    workspace_dir = Path(workspace_dir).resolve()
+    active = collect_active_models(workspace_dir) if models is None else models
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for model in active:
+        if model.meta.module != "weekly":
+            continue
+        for art_key in BOARD_ARTIFACT_KEYS:
+            art_rel = (model.artifacts or {}).get(art_key)
+            if not art_rel:
+                continue
+            full = workspace_dir / art_rel
+            if not full.is_file() or str(full) in seen:
+                continue
+            seen.add(str(full))
+            out.append(
+                {
+                    "file_name": full.name,
+                    "relative_path": art_rel,
+                    "path": str(full),
+                    "kind": "pdf_report",
+                    "sensitivity": "board",
+                }
+            )
+    return out

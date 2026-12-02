@@ -51,13 +51,57 @@ def test_restricted_payroll_privacy_wall_across_all_surfaces(tmp_path: Path) -> 
 
     for res in responses:
         attachable = res["data"]["attachable_files"]
+        board_attachable = res["data"]["board_attachable_files"]
         non_attachable = res["data"]["cited_non_attachable_sources"]
         attachable_names = {f["file_name"] for f in attachable}
+        board_names = {f["file_name"] for f in board_attachable}
         non_attachable_names = {f["file_name"] for f in non_attachable}
 
         assert "payroll-voucher-2026-11-15.csv" not in attachable_names
         assert "payroll-voucher-2026-11-15.csv" in non_attachable_names
         assert all(f.get("sensitivity") != "restricted" for f in attachable)
+
+        # Board email attachments are strictly limited to sensitivity == "board" PDFs
+        assert all(f.get("sensitivity") == "board" for f in board_attachable)
+        assert "Weekly-Liquidity-Update.pdf" in board_names
+        assert "13-Week-Cash-Flow.pdf" in board_names
+        assert "payroll-review.xlsx" not in board_names
+        assert "payroll-voucher-2026-11-15.csv" not in board_names
+        assert "Reports.html" not in board_names
+        assert "Setup.html" not in board_names
+        assert "frost-operating-2026-11-20.csv" not in board_names
+
+    # Draft journal memos must not advertise single-employee headcount `(1 emp)`
+    payroll_model = json.loads((ws / "runs/payroll/2026-11-15/draft-001/report-model.json").read_text(encoding="utf-8"))
+    for line in payroll_model["sections"]["journal_lines"]:
+        assert "(1 emp)" not in line["memo"]
+
+    # Even if a raw bank feed's sensitivity is changed to `board`, raw CSVs must NEVER appear in board_attachable_files
+    rc, cfg_res = _cli(
+        "config",
+        "set",
+        "--data",
+        str(ws),
+        "--target",
+        "feeds",
+        "--path",
+        "feeds[0].sensitivity",
+        "--value",
+        '"board"',
+        "--by",
+        "Claire Vance",
+        "--json",
+    )
+    assert rc == 0 and cfg_res["ok"] is True
+    for cmd in (
+        ("overview", "--data", str(ws), "--json"),
+        ("prepare", "--data", str(ws), "--module", "weekly", "--period", "2026-11-20", "--json"),
+    ):
+        rc, res = _cli(*cmd)
+        assert rc == 0 and res["ok"] is True
+        board_files = res["data"]["board_attachable_files"]
+        assert {f["file_name"] for f in board_files} == {"Weekly-Liquidity-Update.pdf", "13-Week-Cash-Flow.pdf"}
+        assert all(f["kind"] == "pdf_report" for f in board_files)
 
 
 def test_payroll_blocking_check_and_mapping_approval_ref_gates(tmp_path: Path) -> None:

@@ -171,6 +171,93 @@ def test_weekly_baseline_and_deferred_exact_parity(tmp_path: Path) -> None:
     assert len(draft2.sections["revisions"]) == 1
     assert draft2.sections["revisions"][0]["change_id"] == "CHG-LSS-4189"
 
+    # Mismatched amendment amount must be rejected at ingest without mutating state
+    bad_amend = tmp_path / "bad-amount-amendment.yaml"
+    bad_amend.write_text(
+        "\n".join(
+            [
+                "change_id: CHG-CAR-BAD",
+                "period: '2026-11-20'",
+                "module: weekly",
+                "kind: payment_deferral",
+                "invoice_ref: CAR-2026-4518",
+                "vendor: Carrier Enterprise South Central",
+                "amount: 2500.0",
+                "old_due_date: '2026-11-24'",
+                "new_due_date: '2026-12-02'",
+                "old_week: 1",
+                "new_week: 2",
+                "summary: Wrong amount test",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rc, bad_ing = _cli("ingest", "--data", str(ws), "--period", "2026-11-20", "--file", str(bad_amend), "--json")
+    assert rc != 0 and bad_ing["ok"] is False
+    assert bad_ing["error_code"] == "AMENDMENT_AMOUNT_MISMATCH"
+
+    # Valid second confirmed deferral updates Week 1 KPI note with combined W1 impact (+$89,850.00)
+    good_amend2 = tmp_path / "car-amendment.yaml"
+    good_amend2.write_text(
+        bad_amend.read_text(encoding="utf-8").replace("CHG-CAR-BAD", "CHG-CAR-4518").replace("2500.0", "64850.0"),
+        encoding="utf-8",
+    )
+    rc, ing2 = _cli("ingest", "--data", str(ws), "--period", "2026-11-20", "--file", str(good_amend2), "--json")
+    assert rc == 0 and ing2["ok"] is True
+    rc, chg2 = _cli("change", "confirm", "--data", str(ws), "--id", "CHG-CAR-4518", "--by", "Claire Vance", "--json")
+    assert rc == 0 and chg2["ok"] is True
+    rc, prep3 = _cli("prepare", "--data", str(ws), "--module", "weekly", "--period", "2026-11-20", "--json")
+    assert rc == 0 and prep3["ok"] is True
+    draft3 = ReportModel.from_dict(json.loads((ws / "runs/weekly/2026-11-20/draft-003/report-model.json").read_text(encoding="utf-8")))
+    assert "+$89,850.00 W1 impact" in draft3.kpi_map()["week1_ending_cash"].note
+    assert "2 confirmed deferrals" in draft3.kpi_map()["week1_ending_cash"].note
+
+    # Re-deferring the same invoice (LSS-2026-4189 -> Week 3) must NOT double-count W1 impact
+    resched_amend = tmp_path / "lss-week3-amendment.yaml"
+    resched_amend.write_text(
+        "\n".join(
+            [
+                "change_id: CHG-LSS-4189-W3",
+                "period: '2026-11-20'",
+                "module: weekly",
+                "kind: payment_deferral",
+                "invoice_ref: LSS-2026-4189",
+                "vendor: Lone Star HVAC Supply",
+                "amount: 25000.0",
+                "old_due_date: '2026-12-02'",
+                "new_due_date: '2026-12-09'",
+                "old_week: 2",
+                "new_week: 3",
+                "summary: Move LSS-2026-4189 from Week 2 to Week 3",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rc, ing3 = _cli("ingest", "--data", str(ws), "--period", "2026-11-20", "--file", str(resched_amend), "--json")
+    assert rc == 0 and ing3["ok"] is True
+    rc, chg3 = _cli("change", "confirm", "--data", str(ws), "--id", "CHG-LSS-4189-W3", "--by", "Claire Vance", "--json")
+    assert rc == 0 and chg3["ok"] is True
+    rc, prep4 = _cli("prepare", "--data", str(ws), "--module", "weekly", "--period", "2026-11-20", "--json")
+    assert rc == 0 and prep4["ok"] is True
+    draft4 = ReportModel.from_dict(json.loads((ws / "runs/weekly/2026-11-20/draft-004/report-model.json").read_text(encoding="utf-8")))
+    assert "+$89,850.00 W1 impact" in draft4.kpi_map()["week1_ending_cash"].note
+    assert "2 confirmed deferrals" in draft4.kpi_map()["week1_ending_cash"].note
+
+    # Duplicate invoice_ref inside a single what-if payload is rejected cleanly
+    dup_override = json.dumps(
+        {
+            "defer_payments": [
+                {"invoice_ref": "LSS-2026-4189", "new_week": 2},
+                {"invoice_ref": "LSS-2026-4189", "new_week": 3},
+            ]
+        }
+    )
+    rc, dup_err = _cli("what-if", "--data", str(ws), "--period", "2026-11-20", "--override", dup_override, "--json")
+    assert rc != 0 and dup_err["ok"] is False
+    assert dup_err["error_code"] == "INVALID_OVERRIDE_SCHEMA"
+
 
 def test_payroll_exact_parity_and_blocking_hard_stop(tmp_path: Path) -> None:
     expected = _expected()["payroll"]

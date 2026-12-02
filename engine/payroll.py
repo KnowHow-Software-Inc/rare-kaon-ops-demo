@@ -35,6 +35,7 @@ from engine.ingest import (
 from engine.model import CheckItem, KpiField, ReportMeta, ReportModel, SourceRef
 from engine.render.xlsx import render_payroll_xlsx
 from engine.workspace import (
+    collect_board_attachable_files,
     connect_db,
     get_pending_changes,
     next_draft_number,
@@ -311,7 +312,7 @@ def build_payroll_model(
             blocked_reason = f"PAY-MAP-001: Unmapped dept_code {dept} in config/payroll-mappings.yaml"
 
         for acct, acct_name, amt_c, label in (
-            (wages_acct, wages_name, agg["gross"], f"Gross wages — {dept} ({agg['count']} emp)"),
+            (wages_acct, wages_name, agg["gross"], f"Gross wages — {dept}"),
             (tax_acct, tax_name, agg["taxes"], f"Employer payroll taxes — {dept}"),
             (ben_acct, ben_name, agg["benefits"], f"Employer benefits & 401(k) — {dept}"),
         ):
@@ -413,7 +414,7 @@ def build_payroll_model(
             value=cents_to_float(funding_wire_cents),
             unit="USD",
             status="actual",
-            note=f"Wire ref {wire_ref} ({wire.get('settlement_date', '2026-11-16')})",
+            note=f"Field & Branch batch wire {wire_ref} ({wire.get('settlement_date', '2026-11-16')})",
         ),
         KpiField(
             key="tieout_variance",
@@ -465,15 +466,26 @@ def build_payroll_model(
         ),
     ]
 
-    headline = (
-        f"Biweekly payroll ({period}) ties out to {cents_to_currency(total_abs_variance_cents)} variance "
-        f"(funding wire {cents_to_currency(funding_wire_cents)}, total employer cost {cents_to_currency(employer_cost_cents)}), "
-        + (
-            f"but approval and ERP posting are BLOCKED by PAY-MAP-001 ({len(unmapped_employees)} unmapped employee on TUL-INSTALL-NEW)"
+    blocking_ids = ", ".join(c.id for c in checks if c.severity == "blocking")
+    unmapped_depts_list = sorted({e["dept_code"] for e in unmapped_employees})
+    if has_blocking:
+        if unmapped_employees:
+            emp_word = "employee" if len(unmapped_employees) == 1 else "employees"
+            block_detail = f"{len(unmapped_employees)} unmapped {emp_word} on {', '.join(unmapped_depts_list)}"
+        else:
+            block_detail = f"{len([c for c in checks if c.severity == 'blocking'])} open blocking check(s)"
+        block_clause = (
+            f"but approval and ERP posting are BLOCKED by {blocking_ids} ({block_detail})"
             + (" and unset mapping_approval_ref." if not mapping_approval_ref else ".")
-            if has_blocking
-            else "with zero blocking checks."
         )
+    else:
+        block_clause = "with zero blocking checks."
+
+    headline = (
+        f"Biweekly Field & Branch payroll batch ({period}, {len(rows)} employees) ties out to "
+        f"{cents_to_currency(total_abs_variance_cents)} variance "
+        f"(funding wire {cents_to_currency(funding_wire_cents)}, total employer cost {cents_to_currency(employer_cost_cents)}), "
+        + block_clause
     )
 
     return ReportModel(
@@ -497,6 +509,7 @@ def build_payroll_model(
         variance_bridge=None,
         sections={
             "summary": {
+                "batch_scope": str(wire.get("provider") or "Biweekly Field & Branch Batch"),
                 "pay_date": period,
                 "pay_period": f"{pay_period_start} to {pay_period_end}",
                 "pay_period_end": pay_period_end,
@@ -646,6 +659,8 @@ def prepare_payroll(
         for s in model.non_attachable_sources()
     ]
 
+    board_attachable_files = collect_board_attachable_files(workspace_dir)
+
     return {
         "module": "payroll",
         "period": period,
@@ -667,5 +682,10 @@ def prepare_payroll(
             "report_model": str(workspace_dir / model_rel),
         },
         "attachable_files": attachable_files,
+        "board_attachable_files": board_attachable_files,
+        "distribution_note": (
+            "payroll-review.xlsx is internal controller review only (sensitivity: internal) and excluded from board_attachable_files; "
+            "attach only board_attachable_files (sensitivity: board) to external/board emails."
+        ),
         "cited_non_attachable_sources": cited_non_attachable,
     }

@@ -452,7 +452,12 @@ def build_session_brief_data(
     elif preview_result is not None:
         base_k = preview_result["baseline"]
         scen_k = preview_result["scenario"]
-        ov_info = preview_result.get("override") or {}
+        overrides_applied = preview_result.get("overrides_applied") or []
+        if not overrides_applied and isinstance(preview_result.get("override"), dict):
+            overrides_applied = [preview_result["override"]]
+        ov_count = len(overrides_applied)
+        ov_info = overrides_applied[0] if ov_count == 1 else {}
+        total_ov_amount = sum((_to_dec(o.get("amount")) for o in overrides_applied), Decimal("0.00"))
         b_wk1 = _to_dec(base_k["week1_ending_cash"])
         a_wk1 = _to_dec(scen_k["week1_ending_cash"])
         b_wk2 = _to_dec(base_k["week2_ending_cash"])
@@ -464,9 +469,11 @@ def build_session_brief_data(
             # The engine re-runs the figures, but only the agent knows the preview happened in session.
             "evidence_level": "agent_reported",
             "title": "Operators tested a payment shift in memory without changing saved files",
+            "override_count": ov_count,
             "vendor": str(ov_info.get("vendor") or ""),
             "invoice_ref": str(ov_info.get("invoice_ref") or ""),
-            "amount": _to_dec(ov_info.get("amount")),
+            "invoice_refs": [str(o.get("invoice_ref") or "") for o in overrides_applied if o.get("invoice_ref")],
+            "amount": total_ov_amount,
             "old_week": int(ov_info["old_week"]) if ov_info.get("old_week") is not None else None,
             "new_week": int(ov_info["new_week"]) if ov_info.get("new_week") is not None else None,
             "revision_count": 0,
@@ -477,7 +484,7 @@ def build_session_brief_data(
                 {"label": "Week 2 ending cash", "before": b_wk2, "after": a_wk2, "changed": b_wk2 != a_wk2},
                 {"label": "Week 13 ending cash", "before": b_wk13, "after": a_wk13, "changed": b_wk13 != a_wk13},
             ],
-            "source_note": "Preview reported by the assistant; figures re-run in memory by the engine (zero disk writes).",
+            "source_note": "Scenario supplied at brief time; figures verified in memory by the engine (zero disk writes).",
         }
     elif pending_changes:
         pc = pending_changes[-1]
@@ -567,6 +574,17 @@ def build_session_brief_data(
     else:
         open_review_note = "Non-blocking review items stay visibly separated from approval blockers."
 
+    pay_tieout_rows = payroll_latest.sections.get("tieout") or []
+    wire_tieout_row = next(
+        (r for r in pay_tieout_rows if r.get("component") == "Total Payroll Funding Wire"),
+        None,
+    )
+    confirmed_wire_total = (
+        _to_dec(wire_tieout_row.get("funding_amount"))
+        if wire_tieout_row and wire_tieout_row.get("funding_amount") is not None
+        else _to_dec(pay_kpis["funding_wire_total"].value)
+    )
+
     moment3 = {
         "evidence_level": "engine_logged" if (post_refused or approve_refused) else "engine_verified",
         "pay_date_label": _format_short_date(payroll_latest.meta.period),
@@ -574,8 +592,9 @@ def build_session_brief_data(
         "post_refused": post_refused,
         "approve_refused": approve_refused,
         "post_refusal_code": str(post_refusal_events[-1].get("error_code") or "") if post_refusal_events else "",
-        "funding_wire_total": _to_dec(pay_kpis["funding_wire_total"].value),
+        "funding_wire_total": confirmed_wire_total,
         "tieout_variance": _to_dec(pay_kpis["tieout_variance"].value),
+        "tieout_failed": "PAY-TIE-001" in pay_blocking_ids,
         "blocking_count": len(pay_blocking),
         "blocking_ids": pay_blocking_ids,
         "blocked_dept": blocked_dept,

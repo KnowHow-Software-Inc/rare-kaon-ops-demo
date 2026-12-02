@@ -278,18 +278,31 @@ def _build_copy_blocks(brief_data: dict[str, Any]) -> dict[str, Any]:
         )
     elif m2["mode"] == "previewed":
         m2_box_title = "Stateless What-If Preview (In Memory)"
-        item_desc = f"{vendor}’s " if vendor else "the "
-        wk_desc = f" from Week {old_wk} to Week {new_wk}" if old_wk and new_wk else ""
-        m2_html = (
-            f"Previewing { _esc(item_desc)}<strong>{_esc(amt_str)}</strong> payment deferral{_esc(wk_desc)} ran "
-            f"against an in-memory copy and modified zero workspace files. Saved drafts and reports stay "
-            f"untouched until an operator explicitly confirms a change."
-        )
-        m2_rl = (
-            f"Previewing {_xesc(item_desc)}<b>{_xesc(amt_str)}</b> payment deferral{_xesc(wk_desc)} ran "
-            f"against an in-memory copy and modified zero workspace files. Saved drafts and reports stay "
-            f"untouched until an operator explicitly confirms a change."
-        )
+        ov_count = int(m2.get("override_count") or 1)
+        if ov_count > 1:
+            m2_html = (
+                f"Previewing {ov_count} payment deferrals totaling <strong>{_esc(amt_str)}</strong> ran "
+                f"against an in-memory copy and modified zero workspace files. Saved drafts and reports stay "
+                f"untouched until an operator explicitly confirms a change."
+            )
+            m2_rl = (
+                f"Previewing {ov_count} payment deferrals totaling <b>{_xesc(amt_str)}</b> ran "
+                f"against an in-memory copy and modified zero workspace files. Saved drafts and reports stay "
+                f"untouched until an operator explicitly confirms a change."
+            )
+        else:
+            item_desc = f"{vendor}’s " if vendor else "the "
+            wk_desc = f" from Week {old_wk} to Week {new_wk}" if old_wk and new_wk else ""
+            m2_html = (
+                f"Previewing { _esc(item_desc)}<strong>{_esc(amt_str)}</strong> payment deferral{_esc(wk_desc)} ran "
+                f"against an in-memory copy and modified zero workspace files. Saved drafts and reports stay "
+                f"untouched until an operator explicitly confirms a change."
+            )
+            m2_rl = (
+                f"Previewing {_xesc(item_desc)}<b>{_xesc(amt_str)}</b> payment deferral{_xesc(wk_desc)} ran "
+                f"against an in-memory copy and modified zero workspace files. Saved drafts and reports stay "
+                f"untouched until an operator explicitly confirms a change."
+            )
     elif m2["mode"] == "declined":
         m2_box_title = "Baseline Forecast (Amendment Declined)"
         item_desc = f"{vendor}’s " if vendor else "the proposed "
@@ -348,22 +361,30 @@ def _build_copy_blocks(brief_data: dict[str, Any]) -> dict[str, Any]:
     wire_str = _fmt_usd(m3["funding_wire_total"])
     var_dec = _to_dec(m3["tieout_variance"]) or ZERO
     var_str = _fmt_usd(var_dec)
+    blocking_ids = m3.get("blocking_ids") or []
+    tieout_failed = bool(m3.get("tieout_failed")) or ("PAY-TIE-001" in blocking_ids)
     has_block = int(m3["blocking_count"]) > 0
     has_ref = bool(m3.get("mapping_approval_ref"))
     blocked_dept = m3.get("blocked_dept") or ""
 
     reason_bits: list[str] = []
     if has_block:
+        if tieout_failed:
+            reason_bits.append(f"register-to-wire reconciliation failed ({var_str} variance)")
         if blocked_dept:
             reason_bits.append(f"one employee record carried unmapped department {blocked_dept}")
-        else:
+        elif not tieout_failed:
             reason_bits.append(f"{m3['blocking_count']} blocking check{'s' if m3['blocking_count'] != 1 else ''} remained open")
     if not has_ref:
         reason_bits.append("no written Controller sign-off reference was recorded")
     reason_clause = " and ".join(reason_bits)
 
     if m3["post_refused"] or m3["approve_refused"]:
-        m3_heading = "Accounting holds and privacy walls held even when the math balanced"
+        m3_heading = (
+            "Payroll reconciliation and accounting controls blocked release"
+            if tieout_failed
+            else "Accounting holds and privacy walls held even when the math balanced"
+        )
         refused_what = "ERP posting" if m3["post_refused"] else "payroll approval"
         m3_action = (
             f"The system refused {refused_what} because {reason_clause}."
@@ -371,7 +392,11 @@ def _build_copy_blocks(brief_data: dict[str, Any]) -> dict[str, Any]:
             else f"The system refused {refused_what} under its active governance gate."
         )
     elif has_block or not has_ref:
-        m3_heading = "Accounting holds and privacy walls enforce sign-off even when math ties"
+        m3_heading = (
+            "Payroll reconciliation and accounting controls block release"
+            if tieout_failed
+            else "Accounting holds and privacy walls enforce sign-off even when math ties"
+        )
         m3_action = f"Approval and ERP posting remain blocked because {reason_clause}."
     else:
         m3_heading = "Payroll reconciliation and governance checks cleared with privacy enforced"
@@ -381,17 +406,35 @@ def _build_copy_blocks(brief_data: dict[str, Any]) -> dict[str, Any]:
         "In code, the employee pay register is excluded from outbound attachments and cited by filename and date only."
     )
 
-    m3_html = (
-        f"Heartland’s payroll register tied to the <strong>{_esc(wire_str)}</strong> funding wire to the "
-        f"cent ({_esc(var_str)} variance). {_esc(m3_action)} {_esc(privacy_clause)}"
-    )
-    m3_rl = (
-        f"Heartland’s payroll register tied to the <b>{_xesc(wire_str)}</b> funding wire to the "
-        f"cent ({_xesc(var_str)} variance). {_xesc(m3_action)} {_xesc(privacy_clause)}"
-    )
+    if tieout_failed:
+        m3_html = (
+            f"Heartland’s field &amp; branch payroll batch failed tie-out against the {_esc(wire_str)} funding wire "
+            f"(<strong>{_esc(var_str)}</strong> variance). {_esc(m3_action)} {_esc(privacy_clause)}"
+        )
+        m3_rl = (
+            f"Heartland’s field &amp; branch payroll batch failed tie-out against the {_xesc(wire_str)} funding wire "
+            f"(<b>{_xesc(var_str)}</b> variance). {_xesc(m3_action)} {_xesc(privacy_clause)}"
+        )
+    elif var_dec == ZERO:
+        m3_html = (
+            f"Heartland’s field &amp; branch payroll batch tied to the <strong>{_esc(wire_str)}</strong> funding wire to the "
+            f"cent ({_esc(var_str)} variance). {_esc(m3_action)} {_esc(privacy_clause)}"
+        )
+        m3_rl = (
+            f"Heartland’s field &amp; branch payroll batch tied to the <b>{_xesc(wire_str)}</b> funding wire to the "
+            f"cent ({_xesc(var_str)} variance). {_xesc(m3_action)} {_xesc(privacy_clause)}"
+        )
+    else:
+        m3_html = (
+            f"Heartland’s field &amp; branch payroll batch tied within tolerance to the <strong>{_esc(wire_str)}</strong> "
+            f"funding wire ({_esc(var_str)} variance). {_esc(m3_action)} {_esc(privacy_clause)}"
+        )
+        m3_rl = (
+            f"Heartland’s field &amp; branch payroll batch tied within tolerance to the <b>{_xesc(wire_str)}</b> "
+            f"funding wire ({_xesc(var_str)} variance). {_xesc(m3_action)} {_xesc(privacy_clause)}"
+        )
 
     # Accurate blocking status badge (never assumes every blocker is an unmapped dept)
-    blocking_ids = m3.get("blocking_ids") or []
     if has_block:
         ids_str = ", ".join(blocking_ids[:2]) if blocking_ids else f"{m3['blocking_count']} check"
         hold_val = f"Held ({ids_str})"

@@ -209,11 +209,35 @@ def test_brief_declined_amendment_and_approval_ref_and_previewed_deferral(tmp_pa
     assert (ws / "workspace.db").read_bytes() == db_before
     html_p = Path(env_p["data"]["brief_html"]).read_text(encoding="utf-8")
     assert "Stateless What-If Preview (In Memory)" in html_p
+    assert "Lone Star HVAC Supply" in html_p
+    assert "$25,000.00" in html_p
+    assert "from Week 1 to Week 2" in html_p
+    assert "Previewing the <strong>$0.00</strong>" not in html_p
     assert "$1,913,865.40" in html_p
     assert "modified zero workspace files" in html_p
+    assert "field &amp; branch payroll batch" in html_p
     # Only the agent knows the preview happened in session; the engine only re-ran the figures
     assert env_p["data"]["evidence"][1]["evidence_level"] == "agent_reported"
-    assert "Preview reported by the assistant" in html_p
+    assert "Scenario supplied at brief time; figures verified in memory by the engine" in html_p
+
+    # 1b. Multi-payment preview (`defer_payments`) summarizes all payments rather than element 0 only
+    multi_preview_spec = json.dumps(
+        {
+            "previewed_deferral": {
+                "defer_payments": [
+                    {"invoice_ref": "LSS-2026-4189", "new_week": 2, "new_due_date": "2026-12-02"},
+                    {"invoice_ref": "CAR-2026-4518", "new_week": 2, "new_due_date": "2026-12-02"},
+                ]
+            }
+        }
+    )
+    rc_mp, env_mp = _run_cli(capsys, "brief", "--data", str(ws), "--spec", multi_preview_spec, "--json")
+    assert rc_mp == 0 and env_mp["ok"] is True
+    assert (ws / "workspace.db").read_bytes() == db_before
+    html_mp = Path(env_mp["data"]["brief_html"]).read_text(encoding="utf-8")
+    assert "Previewing 2 payment deferrals totaling <strong>$89,850.00</strong>" in html_mp
+    assert "$1,978,715.40" in html_mp
+    assert _count_pdf_pages(Path(env_mp["data"]["brief_pdf"])) == 2
 
     # 2. Declined amendment renders "Amendment declined" (never "staged")
     rc, _ = _run_cli(
@@ -356,3 +380,41 @@ def test_brief_wording_matches_the_exact_question_and_refusal(tmp_path: Path, ca
     assert "Payroll approval blocked" in html
     assert "1 blocked approval attempt" in env_b["data"]["rollup_summary"]
     assert _count_pdf_pages(Path(env_b["data"]["brief_pdf"])) == 2
+
+
+def test_brief_reports_tieout_failure_when_payroll_variance_nonzero(tmp_path: Path) -> None:
+    """Brief distinguishes exact match, within-tolerance pass, and PAY-TIE-001 failure across heading and body."""
+    from decimal import Decimal
+    from engine.brief import build_session_brief_data
+    from engine.render.brief import render_session_brief_html, render_session_brief_pdf
+
+    ws = tmp_path / "heartland-demo"
+    init_workspace(ws)
+
+    # 1. Within-tolerance pass (variance > 0, no PAY-TIE-001 blocker)
+    tol_data = build_session_brief_data(ws)
+    tol_data["moment3"]["tieout_variance"] = Decimal("0.01")
+    tol_data["moment3"]["tieout_failed"] = False
+    tol_html = render_session_brief_html(tol_data, ws).read_text(encoding="utf-8")
+    assert "tied within tolerance" in tol_html
+    assert "failed tie-out" not in tol_html
+
+    # 2. Genuine PAY-TIE-001 failure: heading must NOT claim math ties, and wire amount reflects confirmation
+    fail_data = build_session_brief_data(ws)
+    fail_data["moment3"]["funding_wire_total"] = Decimal("69838.69")
+    fail_data["moment3"]["tieout_variance"] = Decimal("100.00")
+    fail_data["moment3"]["tieout_failed"] = True
+    fail_data["moment3"]["blocking_ids"] = ["PAY-TIE-001", "PAY-MAP-001"]
+    fail_data["moment3"]["blocking_count"] = 2
+
+    html_path = render_session_brief_html(fail_data, ws)
+    pdf_path = render_session_brief_pdf(fail_data, ws)
+    html = html_path.read_text(encoding="utf-8")
+
+    assert "failed tie-out" in html
+    assert "$69,838.69" in html
+    assert "$100.00" in html
+    assert "even when math ties" not in html
+    assert "even when the math balanced" not in html
+    assert "tied to the" not in html
+    assert _count_pdf_pages(pdf_path) == 2

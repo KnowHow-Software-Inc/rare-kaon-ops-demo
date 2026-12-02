@@ -14,6 +14,7 @@ from typing import Any
 from engine.config import (
     CONFIG_TARGETS,
     EngineError,
+    cents_to_currency,
     cents_to_float,
     load_config,
     read_audit_entries,
@@ -31,7 +32,9 @@ from engine.weekly import build_weekly_model
 from engine.workspace import (
     PACKAGE_ROOT,
     collect_active_models,
+    collect_board_attachable_files,
     connect_db,
+    filter_board_attachable,
     get_pending_changes,
     load_latest_model,
     refresh_html_views,
@@ -230,6 +233,7 @@ def query_overview(workspace_dir: Path, *, refresh: bool = False) -> dict[str, A
             "cash_floor_usd": config["assumptions"]["weekly"].get("cash_floor_usd", 750000.0),
         },
         "attachable_files": attachable_files,
+        "board_attachable_files": filter_board_attachable(attachable_files),
         "cited_non_attachable_sources": cited_non_attachable,
     }
 
@@ -382,6 +386,7 @@ def query_readiness(workspace_dir: Path, *, period: str = DEFAULT_WEEKLY_PERIOD)
         "feeds": feed_statuses,
         "cutover": cutover,
         "attachable_files": attachable_files,
+        "board_attachable_files": filter_board_attachable(attachable_files),
         "cited_non_attachable_sources": cited_non_attachable,
     }
 
@@ -443,12 +448,17 @@ def query_explain(
                 ),
                 "new_week13_net_cash": curr_w13["net_cash"],
                 "explanation": (
-                    f"Shared-date cash on {eff_period} came in +${model.variance_bridge.delta:,.2f} ahead of "
-                    f"Edition 1's Week 1 plan ($1,808,465.65 -> $1,842,615.40). Over the 13-week window, "
-                    f"ending cash moved from ${prior_w13['ending_cash']:,.2f} (ending {prior_w13['week_ending']}) "
-                    f"to ${curr_w13['ending_cash']:,.2f} (ending {curr_w13['week_ending']}), reflecting the "
+                    f"Shared-date cash on {eff_period} came in "
+                    f"{cents_to_currency(to_cents(model.variance_bridge.delta), signed=True)} "
+                    f"{'ahead of' if to_cents(model.variance_bridge.delta) >= 0 else 'behind'} "
+                    f"Edition {prior.meta.edition_number or 1}'s Week 1 plan "
+                    f"({cents_to_currency(to_cents(model.variance_bridge.prior_value))} -> "
+                    f"{cents_to_currency(to_cents(model.variance_bridge.current_value))}). Over the 13-week window, "
+                    f"ending cash moved from {cents_to_currency(prior_w13_c)} (ending {prior_w13['week_ending']}) "
+                    f"to {cents_to_currency(curr_w13_c)} (ending {curr_w13['week_ending']}), reflecting the "
                     f"opening cash variance bridge, early collection timing shift of INV-2026-8814 out of Week 1, "
-                    f"and the 1-week horizon rollforward adding Week 13 (+${curr_w13['net_cash']:,.2f} net cash)."
+                    f"and the 1-week horizon rollforward adding Week 13 "
+                    f"({cents_to_currency(to_cents(curr_w13['net_cash']), signed=True)} net cash)."
                 )
                 if model.variance_bridge
                 else "",
@@ -482,6 +492,7 @@ def query_explain(
             "blocking_checks": [c.__dict__ for c in model.blocking_checks],
             "open_review_checks": [c.__dict__ for c in model.open_review_checks],
             "attachable_files": attachable,
+            "board_attachable_files": filter_board_attachable(attachable),
             "cited_non_attachable_sources": non_attachable,
         }
 
@@ -512,6 +523,7 @@ def query_explain(
             "blocking_checks": [c.__dict__ for c in model.blocking_checks],
             "open_review_checks": [c.__dict__ for c in model.open_review_checks],
             "attachable_files": attachable,
+            "board_attachable_files": filter_board_attachable(attachable),
             "cited_non_attachable_sources": non_attachable,
         }
 
@@ -523,6 +535,7 @@ def query_explain(
 
         summary = model.sections["summary"]
         attachable, non_attachable = build_privacy_file_lists(workspace_dir, [model], config)
+        board_attachable = collect_board_attachable_files(workspace_dir, active_models)
         return {
             "topic": "payroll",
             "period": eff_period,
@@ -550,9 +563,14 @@ def query_explain(
                 "restricted_source": "payroll-voucher-2026-11-15.csv",
                 "as_of": eff_period,
                 "attachable": False,
+                "board_distribution_rule": (
+                    "Only sensitivity=='board' deliverables (`board_attachable_files`) may be attached to external/board emails. "
+                    "Internal workpapers (including payroll-review.xlsx) stay internal to finance/controller review, and restricted payroll registers are cited by filename and date only."
+                ),
                 "rule": "Never attach the restricted payroll voucher or reproduce row-level employee pay in emails or chat.",
             },
             "attachable_files": attachable,
+            "board_attachable_files": board_attachable,
             "cited_non_attachable_sources": non_attachable,
         }
 
@@ -566,14 +584,21 @@ def query_explain(
             weekly_model = build_weekly_model(workspace_dir, period=DEFAULT_WEEKLY_PERIOD, draft_number=1)
 
         attachable, non_attachable = build_privacy_file_lists(workspace_dir, [weekly_model, payroll_model], config)
+        board_attachable = filter_board_attachable(attachable)
         return {
             "topic": "guardrails",
             "company_name": config["company_name"],
             "enforced_in_code": [
                 {
                     "id": "privacy_wall",
-                    "mechanism": "SourceRef.__post_init__ in engine/model.py forces attachable=False whenever sensitivity=='restricted'.",
-                    "live_state": f"{len(non_attachable)} restricted source(s) programmatically excluded from attachable_files.",
+                    "mechanism": (
+                        "SourceRef.__post_init__ in engine/model.py forces attachable=False whenever sensitivity=='restricted', "
+                        "and filter_board_attachable() restricts external/board emails to sensitivity=='board' PDFs (excluding internal payroll workpapers and raw source exports)."
+                    ),
+                    "live_state": (
+                        f"{len(non_attachable)} restricted source(s) excluded from all attachments; "
+                        f"{len(board_attachable)} board-sensitivity PDF(s) eligible for board distribution."
+                    ),
                 },
                 {
                     "id": "check_severity_separation",
@@ -604,6 +629,7 @@ def query_explain(
                 },
             ],
             "attachable_files": attachable,
+            "board_attachable_files": board_attachable,
             "cited_non_attachable_sources": non_attachable,
         }
 
@@ -643,6 +669,7 @@ def query_explain(
                 ],
             },
             "attachable_files": attachable,
+            "board_attachable_files": filter_board_attachable(attachable),
             "cited_non_attachable_sources": non_attachable,
         }
 
@@ -710,5 +737,6 @@ def query_explain(
             "pilot_scoping_guide": str(docs_dir / "pilot-scoping-guide.md"),
         },
         "attachable_files": attachable,
+        "board_attachable_files": filter_board_attachable(attachable),
         "cited_non_attachable_sources": non_attachable,
     }
